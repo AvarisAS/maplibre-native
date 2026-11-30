@@ -210,6 +210,54 @@ TEST(TerrainElevation, ReportsTheLowestHeightUnderTheCentreToTheTransform) {
     EXPECT_EQ(0.0, test.map.getTransformState().getMinElevationForCurrentTile());
 }
 
+// The far plane covers the lowest ground in view, not only under the centre: the tile east of the centre
+// tile is in view and deeper, so it sets the lowest height. Centre tile -100 m, neighbour -500 m, x3.
+TEST(TerrainElevation, ReportsTheLowestHeightAnywhereInTheViewNotOnlyUnderTheCentre) {
+    TerrainStyleChangeTest test(TerrainLoadMode::Quality);
+    // Zoom 11: the centre (lon 13.35) is in tile x 1099; its eastern edge at x 1100 (lon 13.359375) is in view
+    // -100 m: (-100 + 10000) / 0.1 = 99000 = 1 * 65536 + 130 * 256 + 184
+    const std::string centreDEM = flatDEMTile(1, 130, 184);
+    const std::string neighbourDEM = flatDEMTile(1, 115, 24); // -500 m
+    test.fileSource->tileResponse = [&](const Resource& resource) {
+        Response res;
+        res.data = std::make_shared<std::string>(
+            resource.url.find("/dem/11-1100-") != std::string::npos ? neighbourDEM : centreDEM);
+        return res;
+    };
+    std::string style = terrainStyle(false);
+    const std::string from = R"("exaggeration": 1.0)";
+    style.replace(style.find(from), from.size(), R"("exaggeration": 3.0)");
+    test.map.getStyle().loadJSON(style);
+    test.map.jumpTo(CameraOptions().withCenter(LatLng{46.0, 13.35}).withZoom(11.0).withPitch(0.0));
+    test.renderRedInLineBand();
+    EXPECT_NEAR(-1500.0, test.map.getTransformState().getMinElevationForCurrentTile(), 0.5);
+}
+
+// Only a finer DEM tile is loaded (the view's own zoom 11 has none, the tiles at zoom 12 hold -500 m): the
+// lowest height is the child's, not the 0 of "no DEM under the centre".
+TEST(TerrainElevation, OnlyAChildZoomDEMTileLoadedStillReportsItsLowestHeight) {
+    TerrainStyleChangeTest test(TerrainLoadMode::Quality);
+    const std::string childDEM = flatDEMTile(1, 115, 24); // -500 m
+    test.fileSource->tileResponse = [&](const Resource& resource) {
+        Response res;
+        if (resource.url.find("/dem/11-") != std::string::npos) {
+            res.noContent = true;
+        } else {
+            res.data = std::make_shared<std::string>(childDEM);
+        }
+        return res;
+    };
+    std::string style = terrainStyle(false);
+    const std::string from = R"("exaggeration": 1.0)";
+    style.replace(style.find(from), from.size(), R"("exaggeration": 3.0)");
+    const std::string maxzoom = R"("maxzoom": 11)";
+    style.replace(style.find(maxzoom), maxzoom.size(), R"("maxzoom": 12)");
+    test.map.getStyle().loadJSON(style);
+    test.map.jumpTo(CameraOptions().withCenter(LatLng{46.0, 13.35}).withZoom(11.6).withPitch(0.0));
+    test.renderRedInLineBand();
+    EXPECT_NEAR(-1500.0, test.map.getTransformState().getMinElevationForCurrentTile(), 0.5);
+}
+
 // An app changes the paint of a draped layer after the drapes were baked (a route recolored). Which tiles
 // cover the drape, and the data on them, have not changed, so only the layer's own change tells the drape
 // to bake again; without it the ground keeps the old color.

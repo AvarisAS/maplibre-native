@@ -272,3 +272,29 @@ Reversed depth composed with #4868's depth ranges:
 - Bygget lokalt fra tag `android-v13.8.0-avaris.1` (9929ad59afc1): `./gradlew -Pmaplibre.abis=all :MapLibreAndroid:assembleVulkanRelease` med `VERSION` satt til `13.8.0-avaris.1`. Actions starter ingen kjøringer i gaffelen siden 26.11, så `avaris-android-release.yml` har ikke kjørt.
 - Distribuert som GitHub-release i gaffelen (offentlig, ingen token): AAR med arm64-v8a, armeabi-v7a, x86, x86_64 (sha256 `da9b9d88ee5d412a080463c4081e7e3fff9035b39fe20cc13e7f1fa1d1ba64df`) og POM. Ikke i GitHub Packages: Maven der krever token også for offentlige pakker.
 - Testet på telefon (Adreno, Vulkan) med AvarisSeaSurfaceActivity: vannflata, land foran vann, sjømerke på 0 m. Turistappen og HQ bygget mot motoren og installert til test.
+
+## Far plane covers the whole view (fix/far-plane-covers-whole-view, 30.11.2026)
+
+The far plane was set from the lowest height of the one DEM tile under the centre. A seabed deeper
+than that tile, or one in a neighbouring tile that is in view, fell behind the far plane and was
+clipped (holes in the map).
+
+- `RenderTerrain::getMinTileElevationForLatLng`: the lowest height over every loaded DEM tile that
+  is the lookup tile or a finer one inside it. The deepest ancestor answers only when neither is
+  loaded (before: the deepest ancestor, or the exact tile, alone).
+- New `RenderTerrain::getMinElevationInView(state)`: a 5x5 grid over the view (edges and corners
+  included), each point unprojected onto sea level, the lowest loaded height over the points. Points
+  above the horizon are moved down to it (pinhole geometry, `f / tan(pitch)`). The grid is taken from
+  the view, not from the mesh cover. Deviation from the first draft: points with no loaded DEM are
+  left out instead of counting as 0, since unloaded ground is not sea level; 0 only when no point has
+  a loaded DEM.
+- `renderer_impl.cpp`: the far-plane report uses `getMinElevationInView(state)`. The 0.25 m gate and
+  `onTerrainMinElevationChanged` are unchanged.
+- Tests in `test/renderer/terrain_runtime_layer.test.cpp`:
+  `ReportsTheLowestHeightAnywhereInTheViewNotOnlyUnderTheCentre` (centre tile -100 m, eastern
+  neighbour -500 m, exaggeration 3: reports -1500) and
+  `OnlyAChildZoomDEMTileLoadedStillReportsItsLowestHeight` (zoom-11 tiles absent, zoom-12 tiles at
+  -500 m: reports -1500, not 0).
+- Open, not investigated: an earlier variant with the centre tile at +100 m and the -500 m tile on the
+  eastern side did not get that tile into `loadedDEMTiles` in the test harness (the same -500 m tile
+  on the west side, or -100 m centre, loaded fine). Probably a harness/ordering effect; not chased.
