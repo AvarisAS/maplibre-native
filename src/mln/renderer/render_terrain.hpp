@@ -314,6 +314,14 @@ public:
     /// the tile at `zoom` under `latLng`; 0 where none is loaded. gl-js
     /// `Terrain.getMinTileElevationForLngLatZoom`.
     double getMinTileElevationForLatLng(const LatLng& latLng, uint8_t zoom) const;
+    /// The lowest height (metres, exaggeration applied) that the view can reach: a 5x5 grid over
+    /// the view, each point unprojected onto sea level (points above the horizon are moved down to
+    /// it), sampled at the view's integer zoom. Points with no loaded DEM are left out, since
+    /// unloaded ground is not sea level. The far plane is set from it, so a seabed anywhere in
+    /// view stays inside the frustum. 0 when no point has a loaded DEM. Render-thread only.
+    double getMinElevationInView(const TransformState& state) const;
+    /// getMinTileElevationForLatLng, or nullopt when no loaded DEM tile covers the point.
+    std::optional<double> lowestLoadedElevationForLatLng(const LatLng& latLng, uint8_t zoom) const;
 
     /**
      * @brief Coordinate of the draped surface under a screen pixel (y-down view pixels, as

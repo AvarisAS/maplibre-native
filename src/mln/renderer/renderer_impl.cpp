@@ -894,10 +894,10 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                 observer->onTerrainCenterElevationChanged(lastReportedCenterElevation);
             }
         }
-        // And the lowest ground in the DEM tile under the centre, which the far plane has to
-        // reach (gl-js minElevationForCurrentTile): without it a seabed below sea level further
-        // out than the centre fell behind the far plane and the sea drew as the clear colour.
-        const double minElevation = terrain->getMinTileElevationForLatLng(state.getLatLng(), state.getIntegerZoom());
+        // And the lowest ground the view reaches, which the far plane has to cover (gl-js
+        // minElevationForCurrentTile): without it a seabed below sea level further out than the
+        // centre fell behind the far plane and the sea drew as the clear colour.
+        const double minElevation = terrain->getMinElevationInView(state);
         if (std::abs(minElevation - lastReportedMinElevation) > 0.25) {
             lastReportedMinElevation = minElevation;
             observer->onTerrainMinElevationChanged(minElevation);

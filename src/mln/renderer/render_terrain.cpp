@@ -61,6 +61,7 @@
 #include <cstring>
 #include <functional>
 #include <iomanip>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <unordered_map>
@@ -1132,34 +1133,91 @@ float RenderTerrain::getElevation(const UnwrappedTileID& tileID_, float x, float
 }
 
 double RenderTerrain::getMinTileElevationForLatLng(const LatLng& latLng, uint8_t zoom) const {
+    return lowestLoadedElevationForLatLng(latLng, zoom).value_or(0.0);
+}
+
+std::optional<double> RenderTerrain::lowestLoadedElevationForLatLng(const LatLng& latLng, uint8_t zoom) const {
     if (!demSource) {
-        return 0.0;
+        return std::nullopt;
     }
     const double n = std::pow(2.0, zoom);
     const auto point = Projection::project(latLng, zoom);
     const auto tx = static_cast<int64_t>(std::floor(point.x));
     const auto ty = static_cast<int64_t>(std::floor(point.y));
     if (ty < 0 || static_cast<double>(ty) >= n) {
-        return 0.0;
+        return std::nullopt;
     }
     UnwrappedTileID tileID(zoom, tx, ty);
     float x = 0.0f;
     float y = 0.0f;
     if (!normalizeTileCoordinates(tileID, x, y)) {
-        return 0.0;
+        return std::nullopt;
     }
-    const LoadedDEMTile* best = nullptr;
+    // The lowest height over every loaded DEM tile that is this tile or a finer one inside it: a
+    // seabed deeper than the tile's own DEM sits in a child that is loaded. Only when neither is
+    // loaded does the deepest ancestor answer.
     const auto loaded = loadedDEMTiles(demSource);
+    bool foundDescendant = false;
+    double lowest = 0.0;
+    const LoadedDEMTile* ancestor = nullptr;
     for (const auto& candidate : loaded) {
-        if ((candidate.id == tileID || tileID.isChildOf(candidate.id)) &&
-            (!best || candidate.id.canonical.z > best->id.canonical.z)) {
-            best = &candidate;
+        if (candidate.id == tileID || candidate.id.isChildOf(tileID)) {
+            const double minElevation = static_cast<double>(candidate.data->getMinElevation()) * getExaggeration();
+            lowest = foundDescendant ? std::min(lowest, minElevation) : minElevation;
+            foundDescendant = true;
+        } else if (tileID.isChildOf(candidate.id) && (!ancestor || candidate.id.canonical.z > ancestor->id.canonical.z)) {
+            ancestor = &candidate;
         }
     }
-    if (!best) {
+    if (foundDescendant) {
+        return lowest;
+    }
+    if (!ancestor) {
+        return std::nullopt;
+    }
+    return static_cast<double>(ancestor->data->getMinElevation()) * getExaggeration();
+}
+
+double RenderTerrain::getMinElevationInView(const TransformState& state) const {
+    if (!demSource) {
         return 0.0;
     }
-    return static_cast<double>(best->data->getMinElevation()) * getExaggeration();
+    // A 5x5 grid over the view, edges and corners included, each point unprojected onto sea level.
+    // The far plane has to reach the lowest of them, so the grid is what the camera sees rather
+    // than the mesh cover (which holds only the tiles that are drawn).
+    constexpr int steps = 4;
+    const auto size = state.getSize();
+    const double width = static_cast<double>(size.width);
+    const double height = static_cast<double>(size.height);
+    // The camera looks at the centre, which projects onto the principal point (padding moves it)
+    const double centerY = state.latLngToScreenCoordinate(state.getLatLng()).y;
+    // Pinhole geometry: a ray dy pixels above the principal point, through a camera f pixels from
+    // the view, leaves sea level behind the horizon once dy >= f / tan(pitch). Points above that line
+    // never meet sea level in front of the camera, so they are moved down to it. Pitch 0 looks
+    // straight down and has no horizon.
+    const double pitch = std::min(state.getPitch(), util::deg2rad(89.25));
+    const double horizonY = pitch > 1e-6
+                                ? centerY - static_cast<double>(state.getCameraToCenterDistance()) / std::tan(pitch)
+                                : -std::numeric_limits<double>::infinity();
+    const uint8_t zoom = state.getIntegerZoom();
+    double lowest = std::numeric_limits<double>::infinity();
+    for (int i = 0; i <= steps; ++i) {
+        for (int j = 0; j <= steps; ++j) {
+            ScreenCoordinate point{width * i / steps, height * j / steps};
+            if (point.y < horizonY) {
+                point.y = horizonY + 1.0;
+            }
+            const LatLng onSeaLevel = state.screenCoordinateToLatLng(point);
+            // Just under the horizon the ray meets sea level far outside the Mercator square
+            const LatLng sample(std::clamp(onSeaLevel.latitude(), -util::LATITUDE_MAX, util::LATITUDE_MAX),
+                                onSeaLevel.longitude());
+            // Ground that is not loaded yet is not sea level: such a sample does not count
+            if (const auto elevation = lowestLoadedElevationForLatLng(sample, zoom)) {
+                lowest = std::min(lowest, *elevation);
+            }
+        }
+    }
+    return std::isfinite(lowest) ? lowest : 0.0;
 }
 
 float RenderTerrain::getElevationWithExaggeration(const UnwrappedTileID& tileID, float x, float y) const {
