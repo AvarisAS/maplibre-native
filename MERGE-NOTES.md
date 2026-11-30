@@ -298,3 +298,16 @@ clipped (holes in the map).
 - Open, not investigated: an earlier variant with the centre tile at +100 m and the -500 m tile on the
   eastern side did not get that tile into `loadedDEMTiles` in the test harness (the same -500 m tile
   on the west side, or -100 m centre, loaded fine). Probably a harness/ordering effect; not chased.
+
+## 7.0.0-avaris.10 and android-v13.8.0-avaris.3 (30.11.2026): far plane covers the whole view
+
+- Contents: the far-plane fix above (PR #7, merged as `66f5fd6d2ce2`), on top of `.9` / `13.8.0-avaris.2`.
+- iOS built by hand like `.9` from `66f5fd6d2ce20f987717e83425cec12c9f178f4c`
+  (`--embed_label=maplibre_ios_7.0.0-avaris.10`, LICENSE.md in the zip), checksum
+  `060883f89aa04a1075082218c775f01a3e5c0c33d85e2fefcee377f6c9918bb7`. Release asset, Package.swift
+  and tag `7.0.0-avaris.10` in AvarisAS/maplibre-native-distribution. No `ios-v*` tag here.
+- Android built by hand like `.2` (`VERSION` set to `13.8.0-avaris.3`,
+  `./gradlew -Pmaplibre.abis=all :MapLibreAndroid:assembleVulkanRelease`, all four ABIs), AAR sha256
+  `69e1f850c92307c1c6506c6ae49acf866438a2abce16e4714fcf9519a20bf9a4`, POM from `.2` with the version
+  changed. GitHub release `android-v13.8.0-avaris.3` in this fork.
+- Not checked on device/simulator at release.
